@@ -3562,16 +3562,37 @@
     };
   }
 
-  async function openVvs(items) {
+  // One round of li takes only what fits: VVS-dialog answers 404 to a long address (IIS limits the
+  // query to about 2 kB), and the files travel in the tab name (kept under 12 MB). The rest waits for
+  // the next tap on "Send dem, der venter".
+  const VVS_ROUND = 8, VVS_URL_MAX = 1400, VVS_FILES_MAX = 12e6;
+  const workOf = (items, b) => b64url(new TextEncoder().encode(JSON.stringify(items.map((e, i) => ({ m: e.meter, s: e.status || '', t: e.text || '', id: e.id, ...(i ? {} : { b }) })))));
+  async function vvsRound(items, short) {
+    const b = location.origin + location.pathname, round = [];
+    let bytes = 0;
+    for (const e of items) {
+      if (round.length >= VVS_ROUND) break;
+      let size = 0;
+      for (const f of e.files || []) { try { const bl = await kv.get('vvsf:' + e.id + ':' + f); size += bl ? bl.size : 0; } catch { /* */ } }
+      if (round.length && (bytes + size > VVS_FILES_MAX || (short && workOf([...round, e], b).length > VVS_URL_MAX))) break;
+      round.push(e); bytes += size;
+    }
+    return round;
+  }
+  async function openVvs(all) {
+    const intent = isAndroidApp() && openWay() !== 'tab';
+    const items = await vvsRound(all, intent);                // only the intent way carries the work in the address
     vvsOffer = items.map((e) => e.id); vvsFs = null;
+    $('vvsq-round').hidden = items.length >= all.length;
+    $('vvsq-round').textContent = T('Se trimit acum {0} din {1}. Când li a terminat, apasă din nou pentru restul.', items.length, all.length);
     const first = items[0], b = location.origin + location.pathname;
-    const work = b64url(new TextEncoder().encode(JSON.stringify(items.slice(0, 30).map((e, i) => ({ m: e.meter, s: e.status || '', t: e.text || '', id: e.id, ...(i ? {} : { b }) })))));
-    const path = 'Home.aspx?liq=' + work;
-    if (isAndroidApp() && openWay() !== 'tab') {
-      location.href = androidUrl(openWay(), VVS_ORIGIN + '/' + path);
+    const work = workOf(items, b);
+    if (intent) {
+      location.href = androidUrl(openWay(), VVS_ORIGIN + '/Home.aspx?liq=' + work);
       copyText('LIQ1:' + work);                                // also for li after a login (the address is lost then)
       return;
     }
+    const path = 'Home.aspx';                                  // the work and the files are in the tab name
     // Android freezes the LinkIQ tab while VVS-dialog is shown, so li cannot ask it for anything:
     // the report files and li's own code travel in the tab name (read quickly, the tap still counts).
     let files = '';
@@ -3580,7 +3601,7 @@
       for (const e of items) {
         for (const f of e.files || []) {
           const blob = await kv.get('vvsf:' + e.id + ':' + f);
-          if (!blob || (size += blob.size) > 6e6) continue;
+          if (!blob || (size += blob.size) > VVS_FILES_MAX) continue;
           const bytes = new Uint8Array(await blob.arrayBuffer());
           let bin = ''; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
           (map[e.id] = map[e.id] || []).push({ n: f, t: blob.type || '', d: btoa(bin) });

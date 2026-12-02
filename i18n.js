@@ -708,4 +708,5 @@ window.LINKIQ_DA = {
  "Da": "Ja",
  "{0} poze: {1} la montaj, {2} la punerea în funcțiune, {3} vandvarmer / unit": "{0} billeder: {1} ved montage, {2} ved idriftsættelse, {3} vandvarmer / unit",
  "Actualizează GPS": "Opdater GPS",
+ "Se trimit acum {0} din {1}. Când li a terminat, apasă din nou pentru restul.": "Nu sendes {0} af {1}. Når li er færdig, så tryk igen for resten.",
 };
