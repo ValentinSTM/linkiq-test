@@ -2,7 +2,7 @@
 <html lang="da">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tile.openstreetmap.org; connect-src 'self' https://check.kamstrup.com https://nominatim.openstreetmap.org; media-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tile.openstreetmap.org; connect-src 'self' https://check.kamstrup.com https://nominatim.openstreetmap.org https://*.logic.azure.com https://*.powerplatform.com; media-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0b2a3c">
 <title>TEST · LinkIQ Field Assistant</title>
@@ -134,6 +134,19 @@
       <button type="button" id="dir-none" class="link">Nu folosi dosar: salvează mereu în Descărcări</button>
       <ul id="dir-list" class="rows"></ul>
     </div>
+    <div id="office-card" class="card">
+      <h2>Trimitere automată la birou</h2>
+      <p class="hint">Fiecare raport salvat pleacă singur la birou, cu pozele și tot ce ai completat. Fără internet așteaptă pe telefon și pleacă singur când revine semnalul, chiar dacă aplicația e închisă.</p>
+      <p id="office-sum" class="hint"></p>
+      <label for="office-url">Adresa fluxului (o primești de la birou)</label>
+      <input id="office-url" type="password" autocomplete="off" spellcheck="false" placeholder="https://…">
+      <div class="two">
+        <button type="button" id="office-save" class="secondary">Salvează adresa</button>
+        <button type="button" id="office-test" class="secondary">Testează legătura</button>
+      </div>
+      <button type="button" id="office-clear" class="link" hidden>Oprește trimiterea automată</button>
+      <p id="office-msg" class="hint" hidden></p>
+    </div>
     <div id="vvs-card" class="card">
       <h2>VVS-dialog</h2>
       <p class="hint">După raport, aplicația deschide VVS-dialog, iar bookmark-ul li găsește cazul deschis al contorului. Bookmark-ul se creează o singură dată în Chrome.</p>
@@ -141,7 +154,7 @@
     </div>
     <div id="fb-card" class="card">
       <h2>Feedback și propuneri</h2>
-      <p class="hint">Spune-ne ce nu merge sau ce ar trebui îmbunătățit. Mesajul se trimite prin Teams sau se copiază; aplicația nu trimite nimic singură.</p>
+      <p class="hint">Spune-ne ce nu merge sau ce ar trebui îmbunătățit. Mesajul se trimite prin Teams sau se copiază; nu pleacă singur.</p>
       <button type="button" id="fb-open" class="secondary">Trimite feedback</button>
     </div>
     <div id="splash-card" class="card">
@@ -503,6 +516,7 @@
 <script src="vvstext.js"></script>
 <script src="lcd.js"></script>
 <script src="engine.js"></script>
+<script src="office.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

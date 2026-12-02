@@ -2385,6 +2385,7 @@
     if (lastPhoto && S.session.status !== 'CHECK' && !internal) extra.push({ name: `${m}_antenne_${fileStamp()}.jpg`, blob: await canvasBlob(lastPhoto, 'image/jpeg') });
     extra.push(...await instPhotos.vvsFiles());
     await vqSetExtras(savedName, extra);
+    await officeEnqueue();
   }
   const canvasBlob = (canvas, type) => new Promise((ok, fail) => canvas.toBlob((b) => (b ? ok(b) : fail(new Error('canvas'))), type, 0.9));
 
@@ -2565,8 +2566,14 @@
     const rd = (ui.readings || []).filter((r) => r.value);
     rows.push({ ok: rd.length > 0, opt: true, label: T('Citirile contorului'), sub: rd.length ? rd.map((r) => `${r.k === '*' ? (r.label || '?') : r.k} ${r.value}`).join(' · ') : T('opționale'),
       open: rd.some((r) => r.img) ? () => viewer.open(rd.filter((r) => r.img).map((r) => ({ name: `${r.k === '*' ? (r.label || '?') : r.k} ${r.value}`, blob: dataUrlBlob(r.img) }))) : null });
+    if (officeUrl) {                             // the office takes it from here: nothing to do but wait for a network
+      const st = entry && entry.office;
+      rows.push({ ok: st === 'sent', opt: st === 'pending', label: T('Trimis la birou'),
+        sub: st === 'sent' ? T('primit ✓ {0}', fmtTime(entry.officeAt)) : st === 'error' ? T('eroare: {0}', entry.officeMsg || '?') : st === 'pending' ? T('pleacă singur când e rețea') : T('încă nu: salvează raportul'),
+        open: () => showView('sync') });
+    }
     const sent = entry && entry.state === 'sent';
-    rows.push({ ok: sent, label: T('Pe caz în VVS-dialog'), sub: sent ? T('✓ pe caz {0}', entry.cc || '') : entry ? T('așteaptă: apasă „Trimite la VVS-dialog”') : T('încă nu'),
+    if (!officeUrl) rows.push({ ok: sent, label: T('Pe caz în VVS-dialog'), sub: sent ? T('✓ pe caz {0}', entry.cc || '') : entry ? T('așteaptă: apasă „Trimite la VVS-dialog”') : T('încă nu'),
       open: () => showView('sync') });
     ul.replaceChildren();
     for (const r of rows) {
@@ -3297,6 +3304,80 @@
     if (e.state === 'sent') e.state = 'pending';
     await vqSave(q);
   }
+  // ---------------------------------------------------------------- the office (automatic sending)
+  // A saved report goes by itself to the office flow (office.js): now, or when the network is back.
+  const OFFICE_DB = 'linkiq-test';                     // the app's IndexedDB (another name in the test copy)
+  const officeKvName = () => OFFICE_DB;
+  let officeUrl = null;
+  async function officeLoad() { try { officeUrl = (await kv.get('officeUrl')) || null; } catch { officeUrl = null; } }
+  /** Everything the installer filled in, as data (job.json), for the office and its automation. */
+  function buildJob() {
+    const ss = S.session, m = String(ss.meterSerial).replace(/\D/g, ''), fsx = fsFor(m), es = (ui.vvs && ui.vvs.es) || null;
+    const rec = (r) => r ? { serial: r.serial || r.bestSerial || null, rssi: r.rssi ?? r.bestRssi ?? null, site: r.siteCode || (r.registry && r.registry.siteCode) || null } : null;
+    return {
+      app: 'LinkIQ Field Assistant ' + VERSION, report: REPORT_VERSION, created: new Date().toISOString(),
+      kind: ss.status === 'CHECK' ? 'statuscheck' : 'commissioning', meter: m, technician: ss.technician || '',
+      address: (fsx && fsx.answer === 'yes' && fsFull(fsx)) || ss.address || '',
+      forbrugssted: fsx ? { address: fsFull(fsx), found: !!fsx.f, openCases: fsx.n, caseTypes: fsx.ty || '', answer: fsx.answer || null, checkedAt: fsx.at } : null,
+      position: ss.gps ? { lat: ss.gps.lat, lon: ss.gps.lon, accuracyM: ss.gps.accuracyM ?? null } : null,
+      install: ui.install ? JSON.parse(JSON.stringify(ui.install)) : null,
+      elsyn: es ? { anlaeg: es.anlaeg, vandvarmer: es.vv, unit: es.unit, model: es.model || '', hovedhanerLukket: es.haner, plomberet: es.plomb } : null,
+      readings: filledReadings().filter((r) => r.value).map((r) => ({ register: r.k, value: r.value, src: r.src || null, at: r.at || null })),
+      result: { outcome: ss.outcome || null, outcomeText: ss.outcome ? outcomeLabel(ss.outcome) : null, primary: rec(S.primary), backup: rec(S.backup) },
+      photos: { mount: instPhotos.countOf('mount'), start: instPhotos.countOf('start'), unit: instPhotos.countOf('unit') },
+    };
+  }
+  async function officeEnqueue() {
+    if (!S || !officeUrl) return;
+    const q = await vqLoad(), e = q.find((x) => x.id === vqId());
+    if (!e) return;
+    e.office = 'pending'; e.officeMsg = ''; e.officeTries = 0; e.job = buildJob();
+    await vqSave(q);
+    officeKick();
+  }
+  let officeBusy = false;
+  async function officeKick() {
+    if (!officeUrl || !window.LinkIQOffice) return;
+    try { const reg = await navigator.serviceWorker?.ready; if (reg && reg.sync) await reg.sync.register('linkiq-office'); } catch { /* no Background Sync: the page sends */ }
+    if (officeBusy || navigator.onLine === false) return;
+    officeBusy = true;
+    try { await LinkIQOffice.flush({ dbName: officeKvName() }); } catch { /* next time */ }
+    officeBusy = false;
+    renderVq(await vqLoad());
+  }
+  function renderOffice(q) {
+    const on = !!officeUrl, mine = (q || []).filter((e) => e.office);
+    const n = (st) => mine.filter((e) => e.office === st).length;
+    $('office-clear').hidden = !on;
+    $('office-url').placeholder = on ? T('Adresa e salvată (ascunsă)') : 'https://…';
+    $('office-sum').textContent = !on ? T('Oprită: nu e salvată nicio adresă.')
+      : T('Pornită. Azi: {0} trimise · {1} așteaptă rețeaua · {2} cu eroare.', mine.filter((e) => e.office === 'sent' && (e.officeAt || '').slice(0, 10) === new Date().toISOString().slice(0, 10)).length, n('pending'), n('error'));
+  }
+  $('office-save').onclick = async () => {
+    const u = $('office-url').value.trim();
+    const msg = (t) => { $('office-msg').textContent = t; $('office-msg').hidden = false; };
+    if (!window.LinkIQOffice || !LinkIQOffice.validUrl(u)) { msg(T('Adresa trebuie să înceapă cu https://.')); return; }
+    await kv.set('officeUrl', u); officeUrl = u; $('office-url').value = '';
+    msg(T('Adresa e salvată. Rapoartele de acum înainte pleacă singure la birou.'));
+    renderOffice(await vqLoad());
+  };
+  $('office-test').onclick = async () => {
+    const u = $('office-url').value.trim() || officeUrl;
+    const msg = (t) => { $('office-msg').textContent = t; $('office-msg').hidden = false; };
+    if (!u || !LinkIQOffice.validUrl(u)) { msg(T('Scrie sau salvează mai întâi adresa.')); return; }
+    msg(T('Se testează…'));
+    try { const st = await LinkIQOffice.ping(u); msg(st >= 200 && st < 300 ? T('Legătura merge: biroul a răspuns.') : T('Biroul a răspuns cu eroarea {0}.', 'HTTP ' + st)); }
+    catch { msg(T('Nu am primit răspuns: fără internet, adresă greșită, sau fluxul nu trimite înapoi Access-Control-Allow-Origin.')); }
+  };
+  $('office-clear').onclick = async () => {
+    if (!confirm(T('Oprești trimiterea automată la birou pe acest dispozitiv?'))) return;
+    await kv.set('officeUrl', null); officeUrl = null;
+    renderOffice(await vqLoad());
+  };
+  window.addEventListener('online', () => officeKick());
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') officeKick(); });
+  navigator.serviceWorker?.addEventListener('message', async (ev) => { if (ev.data && ev.data.liq === 'office') renderVq(await vqLoad()); });
+
   async function vvsQueueTouch() {                 // text/status changed after a report was saved
     if (!S) return;
     const q = await vqLoad();
@@ -3316,14 +3397,23 @@
     const waiting = q.filter((e) => e.state !== 'sent'), today = new Date().toISOString().slice(0, 10);
     const sentToday = q.filter((e) => e.state === 'sent' && (e.updated || e.created).slice(0, 10) === today).length;
     const errors = q.filter((e) => e.state === 'error').length;
-    const sum = T('Azi: {0} pe caz · {1} așteaptă', sentToday, waiting.length) + (errors ? ' · ' + T('{0} cu eroare', errors) : '');
+    let sum = T('Azi: {0} pe caz · {1} așteaptă', sentToday, waiting.length) + (errors ? ' · ' + T('{0} cu eroare', errors) : '');
+    let badge = waiting.length;
+    if (officeUrl) {                             // the office sends to VVS-dialog: what counts here is the way to the office
+      const oWait = q.filter((e) => e.office === 'pending').length, oErr = q.filter((e) => e.office === 'error').length;
+      const oToday = q.filter((e) => e.office === 'sent' && (e.officeAt || '').slice(0, 10) === today).length;
+      sum = T('Azi: {0} la birou · {1} așteaptă rețeaua', oToday, oWait) + (oErr ? ' · ' + T('{0} cu eroare', oErr) : '');
+      badge = oWait + oErr;
+    }
     $('vvsq-sum').textContent = q.length ? sum : T('Niciun raport în listă.');
-    $('pending-card').hidden = !waiting.length;
-    $('tab-badge').hidden = !waiting.length; $('tab-badge').textContent = waiting.length;
+    $('pending-card').hidden = !badge;
+    $('tab-badge').hidden = !badge; $('tab-badge').textContent = badge;
     $('sync-sum').textContent = sum;
+    renderOffice(q);
     syncImportLabels();
     $('vvsq-send').hidden = !waiting.length;
-    $('vvsq-send').textContent = T('Trimite cele care așteaptă ({0})', waiting.length);
+    $('vvsq-send').className = officeUrl ? 'secondary' : 'primary';
+    $('vvsq-send').textContent = officeUrl ? T('Trimit eu în VVS-dialog cu li ({0})', waiting.length) : T('Trimite cele care așteaptă ({0})', waiting.length);
     const done = q.filter((e) => e.state === 'sent' && !e.cleaned && e.files.length);
     const nFiles = done.reduce((n, e) => n + e.files.length, 0);
     $('sync-clean').hidden = !nFiles;
@@ -3347,6 +3437,12 @@
       const st = document.createElement('span'); st.className = 'st' + (e.state === 'pending' ? ' wait' : '');
       st.textContent = e.state === 'sent' ? T('✓ pe caz {0}', e.cc || '') : e.state === 'error' ? T('eroare') : T('așteaptă');
       top.append(a, st); card.append(top);
+      if (e.office) {
+        const o = document.createElement('div'); o.className = 'office ' + e.office;
+        o.textContent = e.office === 'sent' ? T('Biroul: primit ✓ {0}', fmtTime(e.officeAt)) : e.office === 'error' ? T('Biroul: eroare ({0})', e.officeMsg || '?')
+          : T('Biroul: pleacă singur când e rețea');
+        card.append(o);
+      }
       const meta = document.createElement('div'); meta.className = 'meta';
       meta.textContent = [fmtTime(e.imported && e.state !== 'sent' ? e.created : e.updated || e.created), e.imported ? T('din dosar') : '', e.status || '', e.files.length ? (e.cleaned ? T('fișierele șterse de pe telefon') : '') : T('fără fișiere')].filter(Boolean).join(' · ');
       card.append(meta);
@@ -3813,6 +3909,7 @@
     updateCamPerm();
     updateLocPerm().then(() => { if (locPerm === 'granted' && !gps) locate(true); });
     vqPrune();
+    officeLoad().then(async () => { renderOffice(await vqLoad()); officeKick(); });
     const back = vvsResultsFromAddress();       // results from li: the sync page is shown once boot is done
     fsFromAddress();
     sweepPhotos();

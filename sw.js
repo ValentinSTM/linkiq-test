@@ -1,6 +1,6 @@
 /* App-shell cache. Live RF data (/api) is never cached: it always needs the network. */
-const VERSION = 'linkiq-test-shell-v40';
-const SHELL = ['./', 'index.html', 'styles.css', 'i18n.js', 'vvs.js', 'vvstext.js', 'lcd.js', 'engine.js', 'app.js', 'manifest.webmanifest', 'splash.jpg',
+const VERSION = 'linkiq-test-shell-v41';
+const SHELL = ['./', 'index.html', 'styles.css', 'i18n.js', 'vvs.js', 'vvstext.js', 'lcd.js', 'engine.js', 'office.js', 'app.js', 'manifest.webmanifest', 'splash.jpg',
   'vendor/leaflet.js', 'vendor/leaflet.css', 'vendor/jsQR.js', 'vendor/qrcode.js', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {
@@ -21,4 +21,15 @@ self.addEventListener('fetch', (e) => {
       return res;
     }).catch(() => caches.match(e.request).then((hit) => hit || caches.match('index.html')))
   );
+});
+
+// Reports for the office: sent when the network is back, even with the app closed (Background Sync).
+const DB = 'linkiq-test';
+importScripts('office.js');
+self.addEventListener('sync', (e) => {
+  if (e.tag !== 'linkiq-office') return;
+  e.waitUntil(self.LinkIQOffice.flush({ dbName: DB }).then(async (r) => {
+    for (const c of await self.clients.matchAll({ includeUncontrolled: true })) c.postMessage({ liq: 'office', r });
+    if (r.pending) throw new Error('waiting for the network');   // Chrome tries again later
+  }));
 });
